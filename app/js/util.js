@@ -112,3 +112,67 @@ export function csvEscape(value) {
 export function toCsv(rows) {
   return rows.map((row) => row.map(csvEscape).join(",")).join("\n");
 }
+
+/**
+ * Parses URL query params for quick-add links such as:
+ *   #/add?amount=250&cat=food&note=Swiggy&currency=INR
+ */
+export function parseAddParams(params, { categories = [], accounts = [], currenciesByCode = new Map(), today = todayISO() } = {}) {
+  const get = (...keys) => {
+    for (const k of keys) {
+      const v = params.get(k);
+      if (v !== null && v.trim() !== "") return v.trim();
+    }
+    return "";
+  };
+  const preset = {};
+
+  const rawType = get("type").toLowerCase();
+  if (rawType === "expense" || rawType === "income" || rawType === "transfer") preset.type = rawType;
+
+  const rawAmount = get("amount", "amt");
+  if (rawAmount) preset.amountText = rawAmount;
+
+  const rawCur = get("currency", "cur").toUpperCase();
+  if (rawCur && currenciesByCode.has(rawCur)) preset.currency = rawCur;
+
+  const rawCat = get("cat", "category");
+  if (rawCat) {
+    const norm = normalizeText(rawCat);
+    const activeCats = categories.filter((c) => !c.archived);
+    const match =
+      activeCats.find((c) => c.id === rawCat || c.id === `cat-${rawCat.toLowerCase()}`) ||
+      activeCats.find((c) => normalizeText(c.name) === norm) ||
+      activeCats.find((c) => normalizeText(c.name).startsWith(norm));
+    if (match) {
+      preset.categoryId = match.id;
+      if (!preset.type) preset.type = match.kind;
+    }
+  }
+
+  const findAccount = (raw) => {
+    if (!raw) return null;
+    const norm = normalizeText(raw);
+    const activeAccts = accounts.filter((a) => !a.archived);
+    return (
+      activeAccts.find((a) => a.id === raw) ||
+      activeAccts.find((a) => normalizeText(a.name) === norm) ||
+      activeAccts.find((a) => a.last4 && a.last4 === raw) ||
+      null
+    );
+  };
+  const acct = findAccount(get("account", "acct", "from"));
+  if (acct) preset.accountId = acct.id;
+  const toAcct = findAccount(get("toAccount", "to"));
+  if (toAcct) preset.toAccountId = toAcct.id;
+
+  const rawNote = get("note", "n");
+  if (rawNote) preset.note = rawNote.slice(0, 80);
+
+  const rawDate = get("date", "d").toLowerCase();
+  if (rawDate === "today") preset.date = today;
+  else if (rawDate === "yesterday") preset.date = addDays(today, -1);
+  else if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) preset.date = rawDate;
+
+  return preset;
+}

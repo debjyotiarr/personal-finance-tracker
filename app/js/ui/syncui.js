@@ -3,7 +3,7 @@
 import { store } from "../store.js";
 import { buildSyncFile, parseSyncFile, countChangesSince } from "../sync.js";
 import { escapeHtml } from "../util.js";
-import { toast, icon } from "./dom.js";
+import { toast, confirmSheet, icon } from "./dom.js";
 import { relativeTime } from "./view.js";
 import { downloadBlob } from "./activity.js";
 
@@ -37,6 +37,9 @@ export function renderSync(main) {
   const handle = store.local.syncHandle;
   const isiPhone = /iPhone|iPad/.test(navigator.userAgent);
   const last = store.local.lastSyncFile;
+  const hasSavedBefore = Boolean(store.local.lastSyncAt);
+  const mergedSinceSave = Boolean(last?.at && (!hasSavedBefore || last.at >= store.local.lastSyncAt));
+  const needsMergeFirst = hasSavedBefore && !mergedSinceSave;
 
   main.innerHTML = `
     <header class="page-head">
@@ -71,17 +74,17 @@ export function renderSync(main) {
       <h2 class="block-title">${canLink ? "Or sync by hand" : "Sync"}</h2>
       <ol class="steps">
         <li>
-          <div><p class="step-title">Merge in the latest file</p>
+          <div><p class="step-title">Merge in the latest file${mergedSinceSave && last?.at ? ` <span class="muted small">(done ${escapeHtml(relativeTime(last.at))})</span>` : ""}</p>
           <p class="muted">Pick <code>${FILE_NAME}</code> from iCloud Drive or Google Drive. You can pick several; merging is always safe.</p></div>
-          <label class="btn btn-quiet">Choose file…<input type="file" accept=".json,application/json" multiple data-merge hidden /></label>
+          <label class="btn ${needsMergeFirst ? "btn-primary" : "btn-quiet"}">Choose file…<input type="file" accept=".json,application/json" multiple data-merge hidden /></label>
         </li>
         <li>
           <div><p class="step-title">Save the updated file</p>
           <p class="muted">${isiPhone ? "Choose “Save to Files”, pick the same folder, and tap Replace." : "Save it to the same folder, replacing the old copy."}</p></div>
-          <button type="button" class="btn btn-primary" data-save>Save file</button>
+          <button type="button" class="btn ${needsMergeFirst ? "btn-quiet" : "btn-primary"}" data-save>Save file</button>
         </li>
       </ol>
-      <p class="group-note">Do this on one device, then the other. Each entry keeps its latest edit, and deletions carry across too.</p>
+      <p class="group-note">Always merge first, then save—so you never overwrite newer entries from your other device. Each record keeps its latest edit, and deletions carry across too.</p>
     </section>
 
     <section class="block">
@@ -111,6 +114,14 @@ export function renderSync(main) {
   });
 
   main.querySelector("[data-save]").addEventListener("click", async () => {
+    if (needsMergeFirst) {
+      const ok = await confirmSheet({
+        title: "Save without merging first?",
+        body: "You haven't merged in the latest file since your last save. Replacing the cloud file now could overwrite newer entries from your other device.",
+        confirm: "Save anyway"
+      });
+      if (!ok) return;
+    }
     const blob = new Blob([syncText()], { type: "application/json" });
     const done = await downloadBlob(blob, FILE_NAME);
     if (done) {

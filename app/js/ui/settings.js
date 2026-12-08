@@ -12,7 +12,7 @@ import { catBadge, accountLabel, moneyIn, relativeTime, dayLabel } from "./view.
 import { renderSync } from "./syncui.js";
 import { renderLockSettings } from "./lock.js";
 
-const VERSION = "2.0.0";
+const VERSION = "2.0.1";
 
 export function renderSettings(main, sub) {
   if (sub === "categories") return renderCategories(main);
@@ -438,10 +438,10 @@ function editCurrency(code) {
       });
       if (el.querySelector("[name=applyPast]")?.checked) {
         await store.saveMany("transactions", usedBy.map((t) => ({ ...t, rateUSD: saved.toUSD, rateINR: saved.toINR })));
-        // Keep repeating entries in step too.
-        const rules = store.recurring.filter((r) => r.currency === codeVal);
-        if (rules.length) await store.saveMany("recurring", rules.map((r) => ({ ...r, rateUSD: saved.toUSD, rateINR: saved.toINR })));
       }
+      // Keep future repeating entries in step with the updated rates.
+      const rules = store.recurring.filter((r) => r.currency === codeVal);
+      if (rules.length) await store.saveMany("recurring", rules.map((r) => ({ ...r, rateUSD: saved.toUSD, rateINR: saved.toINR })));
       closeSheet();
       toast(existing ? "Rates saved" : `${codeVal} added`);
     });
