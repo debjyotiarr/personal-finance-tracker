@@ -123,17 +123,20 @@ function wireGlobal() {
 
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
-  let reloading = false;
+  let awaitingReload = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (reloading) return;
-    reloading = true;
+    if (!awaitingReload) return;
+    awaitingReload = false;
     location.reload();
   });
   const promptUpdate = (worker) => {
     if (!worker || !navigator.serviceWorker.controller) return;
     toast("A new version is ready", {
       action: "Reload",
-      onAction: () => worker.postMessage("skip-waiting"),
+      onAction: () => {
+        awaitingReload = true;
+        worker.postMessage("skip-waiting");
+      },
       timeout: 8000
     });
   };
