@@ -114,7 +114,7 @@ export const store = {
   // --- recurring ---
   async generateRecurring() {
     const existing = new Set(this.data.transactions.map((t) => t.id));
-    const due = dueTransactions(this.recurring, existing, todayISO());
+    const due = dueTransactions(this.recurring, existing, todayISO(), this.currenciesByCode);
     if (!due.length) return 0;
     this.data.transactions.push(...due);
     await db.putMany("transactions", due);

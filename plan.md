@@ -81,56 +81,53 @@ What's been built, what's next, and why it's built this way. Keep this file upda
 - [x] Offline reload verified; screenshots checked at iPhone and 1440px Mac sizes in light and dark
 - [x] GitHub Actions workflow: tests, then deploy `app/` to GitHub Pages
 
+**Phase 0: Pre-launch hardening**
+- [x] Deterministic baseline timestamps (`rule.createdAt`) on auto-generated recurring transactions so untouched occurrences on another device never overwrite manual edits or deletions during sync
+- [x] Live exchange rates for future recurring entries when currency rates are updated (without forcing retroactive changes)
+- [x] Strict cache-first service worker (no mid-version module tearing), `controllerchange`-safe reload, missing maskable icon precached, automated SW asset completeness test, commit-SHA cache stamping on deploy, and Playwright E2E tests in GitHub Actions
+- [x] Merge-before-save guardrail on the manual Sync screen (visual step emphasis + confirmation dialog before overwriting a cloud file without merging first)
+- [x] Insights fixes: YTD-to-YTD comparison for the current year, and category budget suggestions remain active even when an overall monthly budget is set
+- [x] Quick-add deep links (`#/add?amount=250&cat=food&note=Swiggy`) for bookmarks and iOS Shortcuts
+
 ---
 
 ## Next
 
-In rough priority order.
+In priority order.
 
-### 1. Get it onto your devices (you)
+### Phase 1. Get it onto your devices & dogfood for 30 days (you)
 - [ ] Turn on GitHub Pages: repo **Settings › Pages › Source: GitHub Actions**, then merge to `main`.
-- [ ] Install on iPhone (Safari › Share › Add to Home Screen) and Mac (Safari › File › Add to Dock, or Chrome install).
+- [ ] Install on iPhone (Safari › Share › Add to Home Screen) and Mac (Chrome recommended for one-click linked-file sync, or Safari › File › Add to Dock).
 - [ ] Set real exchange rates under Settings › Currencies. The starting INR↔USD rates are placeholders.
 - [ ] Create `Finances/finance-sync.json` in iCloud Drive or Google Drive with a first *Save file*.
 - [ ] If you have data in the old version: `npm run migrate-legacy -- data/app.db` and merge the output.
+- [ ] After 30 days of real use, evaluate: (1) whether manual iPhone sync is low-friction enough, (2) how often split bills/reimbursements distort category totals, and (3) which Insights thresholds to tune.
 
-### 2. After a month of real use
-- [ ] Tune the insight thresholds (spike %, minimum share, frequent-purchase count) against real data.
-- [ ] Check that sync is low-friction enough on iPhone. If not, consider #6 (direct Google Drive sync).
-- [ ] Decide whether sub-categories or tags are wanted (see #4).
+### Phase 2. High-leverage quality-of-life & trust upgrades
+- [ ] **Encrypted sync file**: optional passphrase (AES-GCM via WebCrypto) with backwards-compatible envelope, since the file lives in a cloud drive.
+- [ ] **Reimbursements / split-bill offsets**: link or net refunds against an expense category so group splits don't inflate both spending and income.
+- [ ] **Essential vs. discretionary categories**: mark categories as fixed/essential or discretionary so Insights can focus savings advice on controllable spend.
+- [ ] **Printable monthly report**: `@media print` stylesheet for Insights ("Save as PDF" on Mac and iPhone).
+- [ ] **Better iOS note autocomplete**: lightweight inline suggestion strip replacing clunky `<datalist>` behaviour in iOS Safari.
 
-### 3. Small, high-value additions
-- [ ] **Printable monthly report**: a print stylesheet for Insights, giving "Save as PDF" on Mac and iPhone (replaces the old formatted PDF export).
-- [ ] **Account balances**: opening balance per account and running balance, including transfers.
-- [ ] **Budget rollover**: carry unspent budget into next month, per category, optionally.
-- [ ] **Quick-add from a link**: `#/add?amount=250&cat=food&note=Swiggy` to prefill the sheet, for bookmarks or iOS Shortcuts.
-- [ ] **Encrypted sync file**: an optional passphrase (AES-GCM via WebCrypto), since the file sits in a cloud drive.
-- [ ] **Sync-file pruning**: drop tombstones older than a year to keep the file small.
+### Phase 3. Organisation & accounting (as validated by use)
+- [ ] **Flat categories + optional `#tags`** (e.g. `#goa-trip`) across categories, with a tag filter and insight (preferred over sub-categories to keep 1-tap entry clean).
+- [ ] **Account balances (multi-currency safe)**: optional native currency per account + dual-amount cross-currency transfers, then opening and running balances.
+- [ ] **Budget rollover & savings goals**: optional per-category rollover and goal progress tracking.
+- [ ] **Safe sync-file pruning**: prune tombstones older than a year using a `prunedBefore` watermark so older backups cannot resurrect deleted entries.
+- [ ] Reorder categories manually by drag (order currently follows recent usage on the add screen).
 
-### 4. Organisation
-- [ ] Tags (e.g. `#goa-trip`) across categories, with a tag filter and insight.
-- [ ] Optional sub-categories, if tags don't cover it.
-- [ ] Reorder categories by drag (order currently follows usage on the add screen).
-- [ ] Savings goals with progress.
-
-### 5. Importing (deferred extension)
-The v1 server had working pieces in git history (`server.mjs` at commit `5269630`): `parseFlexibleDate`, `parseAmount`, `normalizeImportRow`, `extractTypeAndAmount`, `suggestCategory`, and the hard/near-duplicate rules. Plan:
-- [ ] Move the CSV parser and normalisers into a client-side `app/js/import/` module with source adapters (`bank-csv`, `gpay-csv`).
-- [ ] Review screen: edit, include/exclude, duplicate status per row, then save the selected rows (the flow from the v1 README).
-- [ ] Keyword → category rules, learnt from your own past notes (the `noteMemory` the add sheet already uses) plus editable rules.
-- [ ] Google Pay statement PDFs via pdf.js text extraction (text-based PDFs only).
-
-### 6. Later / if needed
-- [ ] **Direct Google Drive sync** (OAuth, Drive `appDataFolder`), making sync automatic and one tap on iPhone. Needs a Google Cloud OAuth client tied to the Pages domain.
-- [ ] **Native wrapper with Capacitor** if PWA limits bite: home-screen widgets, Siri/Shortcuts, Face ID, real iCloud Drive file access. Reuses all of `app/`.
+### Phase 4. Automation & ingestion (if needed)
+- [ ] **Lower-friction sync** if manual iPhone sync bites: evaluate an iOS Shortcut or a tiny encrypted cloud sync relay (e.g. Cloudflare Worker + encrypted blob) before committing to client-side Google Drive OAuth, or wrap `app/` with Capacitor for native iCloud Drive, Face ID, and widgets.
+- [ ] **Client-side CSV & text/SMS import**: move v1's CSV parser and normalisers (`server.mjs` at commit `5269630`) into `app/js/import/` with a review/dedupe screen, plus a "Paste SMS / UPI text" quick parser. Keep fragile/heavy PDF parsing as an optional local CLI script (`scripts/import-pdf.mjs`) outputting a mergeable sync file rather than bundling `pdf.js` into the offline PWA.
 - [ ] **Exchange-rate helper**: optionally fetch a reference rate to compare with your own (your rates stay the source of truth).
 
 ---
 
 ## Known limitations
 
-- **iPhone sync is two taps** (merge, then save via the share sheet). iOS web apps can't keep a writable link to a file.
+- **iPhone sync is manual** (merge, then save via the share sheet). iOS web apps can't keep a writable link to a file.
 - **Safari on Mac downloads** the sync file instead of overwriting it. Move it into the sync folder, or use Chrome's one-click linked file.
-- **The passcode is a lock, not encryption.** Anyone with the unlocked device or the sync file can read the data.
+- **The passcode is a lock, not encryption.** Anyone with the unlocked device or an unencrypted sync file can read the data (encrypted sync file is first up in Phase 2).
 - **Storage is per browser.** Safari and Chrome on the same Mac are separate copies, so pick one.
 - **Clearing website data** in iPhone settings erases the app's data. Your sync file is the backup.

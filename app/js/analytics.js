@@ -8,8 +8,8 @@
 
 import { convertTxn, convertAmount, formatMoney } from "./money.js";
 import {
-  monthKey, monthRange, monthsBack, shiftMonth, parseISODate, daysInMonth, toISODate,
-  daysBetween, normalizeText, median, sum, niceRound
+  monthKey, monthRange, yearRange, monthsBack, shiftMonth, parseISODate, daysInMonth, toISODate,
+  daysBetween, normalizeText, median, sum, niceRound, pad2
 } from "./util.js";
 
 export function inRange(txns, { start, end }) {
@@ -339,15 +339,92 @@ export function monthInsights({ txns, categories, currenciesByCode, prefs, cur, 
     out.push({ tone: "info", title: `${recurringNow.length} regular charges, about ${fmt(monthly)} a month`, detail: "Worth checking now and then that each one is still earning its place." });
   }
 
-  // Budget suggestions for heavy categories without one.
+  // Budget suggestions for heavy categories when no category budgets are set yet.
+  const anyCatBudget = categories.some((c) => c.budget?.amount);
   const unbudgeted = spentByCat.filter((r) => !catById.get(r.categoryId)?.budget && averages.get(r.categoryId) > 0).slice(0, 2);
-  if (monthsWithHistory >= 2 && unbudgeted.length && !overall) {
+  if (monthsWithHistory >= 2 && unbudgeted.length && !anyCatBudget) {
     const names = unbudgeted.map((r) => `${catName(r.categoryId)} (${fmt(suggestBudget(averages, r.categoryId))})`).join(" and ");
-    out.push({ tone: "info", title: "Set a budget to track progress", detail: `Based on recent months, try ${names}. Budgets are in Settings › Categories.` });
+    out.push({ tone: "info", title: "Set category budgets to track progress", detail: `Based on recent months, try ${names}. Budgets are in Settings › Categories.` });
   }
 
   const order = { warn: 0, info: 1, good: 2 };
   return out.sort((a, b) => order[a.tone] - order[b.tone]);
+}
+
+/**
+ * Comparable date range in the previous year. For the current (in-progress)
+ * year, returns the same year-to-date window last year (clamping Feb 29); for
+ * completed years, returns the full prior year.
+ */
+export function priorYearComparableRange(year, todayISO) {
+  const prevYear = String(Number(year) - 1);
+  if (todayISO && year === todayISO.slice(0, 4)) {
+    const month = Number(todayISO.slice(5, 7));
+    const day = Math.min(Number(todayISO.slice(8, 10)), daysInMonth(Number(prevYear), month - 1));
+    return { start: `${prevYear}-01-01`, end: `${prevYear}-${pad2(month)}-${pad2(day)}`, isYtd: true };
+  }
+  return { ...yearRange(prevYear), isYtd: false };
+}
+
+/**
+ * Plain-language observations for a year view. Compares like with like
+ * (year-to-date against the same date last year) when viewing the current year.
+ */
+export function yearInsights({ txns, categories, cur, year, todayISO }) {
+  const out = [];
+  const fmt = (v) => formatMoney(Math.round(v), cur);
+  const catById = new Map(categories.map((c) => [c.id, c]));
+  const catName = (id) => catById.get(id)?.name || "Uncategorised";
+  const monthName = (key, short = false) =>
+    new Intl.DateTimeFormat("en-GB", short ? { month: "short" } : { month: "long", year: "numeric" }).format(parseISODate(`${key}-01`));
+
+  const keys = Array.from({ length: 12 }, (_, i) => `${year}-${pad2(i + 1)}`);
+  const rows = monthlySeries(txns, cur, `${year}-12`, 12).filter((r) => keys.includes(r.month) && (r.spent || r.income));
+  if (rows.length >= 2) {
+    const max = rows.reduce((a, b) => (b.spent > a.spent ? b : a));
+    const min = rows.reduce((a, b) => (b.spent < a.spent ? b : a));
+    out.push({
+      tone: "info",
+      title: `Highest spending: ${monthName(max.month)}`,
+      detail: `${fmt(max.spent)}, against a low of ${fmt(min.spent)} in ${monthName(min.month).split(" ")[0]}.`
+    });
+  }
+
+  const isCurrent = Boolean(todayISO && year === todayISO.slice(0, 4));
+  const curRange = isCurrent ? { start: `${year}-01-01`, end: todayISO } : yearRange(year);
+  const yearTxns = inRange(txns, curRange);
+  const yearT = totals(yearTxns, cur);
+  const prevRange = priorYearComparableRange(year, todayISO);
+  const lastT = totals(inRange(txns, prevRange), cur);
+  if (lastT.spent > 0) {
+    const d = (yearT.spent - lastT.spent) / lastT.spent;
+    const prevYear = Number(year) - 1;
+    out.push({
+      tone: d > 0.1 ? "warn" : "good",
+      title: `Spending ${d >= 0 ? "up" : "down"} ${Math.abs(Math.round(d * 100))}% ${prevRange.isYtd ? `vs this point in ${prevYear}` : `on ${prevYear}`}`,
+      detail: prevRange.isYtd
+        ? `${fmt(yearT.spent)} so far this year, against ${fmt(lastT.spent)} by the same date in ${prevYear}.`
+        : `${fmt(yearT.spent)} this year, ${fmt(lastT.spent)} last year.`
+    });
+  }
+
+  const byCat = byCategory(yearTxns, cur);
+  if (byCat[0] && yearT.spent) {
+    out.push({
+      tone: "info",
+      categoryId: byCat[0].categoryId,
+      title: `${catName(byCat[0].categoryId)} was your biggest category`,
+      detail: `${fmt(byCat[0].total)}, ${Math.round((byCat[0].total / yearT.spent) * 100)}% of all spending.`
+    });
+  }
+  if (yearT.savingsRate !== null) {
+    out.push({
+      tone: yearT.savingsRate >= 0.2 ? "good" : yearT.savingsRate < 0 ? "warn" : "info",
+      title: `Savings rate for the year: ${Math.round(yearT.savingsRate * 100)}%`,
+      detail: `${fmt(yearT.net)} kept from ${fmt(yearT.income)} of income.`
+    });
+  }
+  return out;
 }
 
 /** Possible duplicates of a draft transaction: same date and category, amount within tolerance. */

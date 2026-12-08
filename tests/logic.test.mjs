@@ -6,9 +6,9 @@ import { mergeAll, mergeCollection, pickWinner, buildSyncFile, parseSyncFile } f
 import { occurrencesUntil, dueTransactions, occurrenceId } from "../app/js/recurring.js";
 import {
   totals, byCategory, monthlySeries, cumulativeDaily, detectRecurring,
-  monthInsights, findNearDuplicates, noteMemory, periodProgress
+  monthInsights, yearInsights, priorYearComparableRange, findNearDuplicates, noteMemory, periodProgress
 } from "../app/js/analytics.js";
-import { monthRange, shiftMonth, niceRound } from "../app/js/util.js";
+import { monthRange, shiftMonth, niceRound, parseAddParams } from "../app/js/util.js";
 import { seedData } from "../app/js/defaults.js";
 
 const tx = (o) => ({ type: "expense", currency: "INR", rateUSD: 0.0113, rateINR: 1, categoryId: "cat-food", note: "", ...o });
@@ -168,4 +168,77 @@ test("date helpers", () => {
   assert.equal(shiftMonth("2026-01", -1), "2025-12");
   assert.equal(niceRound(4312), 4500);
   assert.equal(periodProgress({ start: "2026-11-01", end: "2026-11-30" }, "2026-11-15"), 0.5);
+});
+
+test("recurring generation uses deterministic baseline timestamps and live rates", () => {
+  const rule = {
+    id: "r-rent", type: "expense", frequency: "monthly", startDate: "2026-11-01",
+    amount: 100, currency: "EUR", rateUSD: 1.05, rateINR: 90, categoryId: "cat-bills",
+    note: "Server", createdAt: 1000, updatedAt: 1000
+  };
+  const live = new Map([["EUR", { code: "EUR", toUSD: 1.12, toINR: 98 }]]);
+
+  // Device A generates and user edits the occurrence at t=5000.
+  const genA = dueTransactions([rule], new Set(), "2026-11-02", live);
+  assert.equal(genA.length, 1);
+  assert.equal(genA[0].updatedAt, 1000);
+  assert.equal(genA[0].rateUSD, 1.12);
+  assert.equal(genA[0].rateINR, 98);
+  const editedOnA = { ...genA[0], amount: 120, updatedAt: 5000 };
+
+  // Device B opens later and auto-generates untouched occurrence.
+  const genB = dueTransactions([rule], new Set(), "2026-11-05", live);
+  assert.equal(genB[0].updatedAt, 1000);
+
+  // Merging B's untouched auto-generation must never overwrite A's edit or deletion.
+  assert.equal(pickWinner(editedOnA, genB[0]).amount, 120);
+  const deletedOnA = { id: genA[0].id, deleted: true, updatedAt: 5000 };
+  assert.equal(pickWinner(deletedOnA, genB[0]).deleted, true);
+});
+
+test("yearInsights compares current year YTD against the same YTD window last year", () => {
+  const categories = seedData().categories;
+  // 2025: 1000 in Jan, 50000 in Dec. 2026 (today = 2026-01-20): 1500 in Jan.
+  // YTD-to-YTD is +50% (1500 vs 1000), NOT -97% (1500 vs 51000).
+  const txns = [
+    tx({ date: "2025-01-10", amount: 1000 }),
+    tx({ date: "2025-12-15", amount: 50000 }),
+    tx({ date: "2026-01-12", amount: 1500 })
+  ];
+  assert.deepEqual(priorYearComparableRange("2028", "2028-02-29"), { start: "2027-01-01", end: "2027-02-28", isYtd: true });
+  const list = yearInsights({ txns, categories, cur: "INR", year: "2026", todayISO: "2026-01-20" });
+  const comp = list.find((i) => /Spending (up|down)/.test(i.title));
+  assert.ok(comp, "YTD comparison insight is present");
+  assert.match(comp.title, /Spending up 50% vs this point in 2025/);
+});
+
+test("monthInsights still suggests category budgets when an overall monthly budget is set", () => {
+  const categories = seedData().categories;
+  const txns = [];
+  for (const m of ["2026-08", "2026-09", "2026-10", "2026-11"]) {
+    txns.push(tx({ date: `${m}-05`, amount: 4000, categoryId: "cat-food" }));
+  }
+  const insights = monthInsights({
+    txns, categories, currenciesByCode: new Map(),
+    prefs: { monthlyBudget: { amount: 50000, currency: "INR" } },
+    cur: "INR", key: "2026-11", todayISO: "2026-11-15"
+  });
+  assert.ok(insights.some((i) => /Set category budgets/.test(i.title)), "suggests category budgets alongside overall budget");
+});
+
+test("parseAddParams resolves amount expressions, shorthand categories, accounts, currencies and dates", () => {
+  const seed = seedData();
+  const accounts = [...seed.accounts, { id: "acc-hdfc", name: "HDFC Savings", last4: "4321", kind: "bank", archived: false }];
+  const currenciesByCode = new Map(seed.currencies.map((c) => [c.code, c]));
+  const params = new URLSearchParams("amount=120%2B45&cat=food&note=Swiggy&cur=usd&acct=4321&date=yesterday");
+  const preset = parseAddParams(params, { categories: seed.categories, accounts, currenciesByCode, today: "2026-11-10" });
+  assert.deepEqual(preset, {
+    amountText: "120+45",
+    currency: "USD",
+    categoryId: "cat-food",
+    type: "expense",
+    accountId: "acc-hdfc",
+    note: "Swiggy",
+    date: "2026-11-09"
+  });
 });

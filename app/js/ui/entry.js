@@ -21,7 +21,7 @@ export function openEntry({ id = null, type = "expense", preset = null } = {}) {
   const draft = {
     id: existing?.id || null,
     type: base.type || type,
-    amountText: base.amount ? String(base.amount) : "",
+    amountText: base.amountText ?? (base.amount ? String(base.amount) : ""),
     currency: base.currency || store.local.lastCurrency || store.prefs.defaultCurrency || "INR",
     categoryId: base.categoryId || "",
     accountId: base.accountId ?? lastAccount,

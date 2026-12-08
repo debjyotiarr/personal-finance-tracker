@@ -3,7 +3,8 @@
 import { store } from "../store.js";
 import {
   inRange, totals, byCategory, monthlySeries, cumulativeDaily, weekdayPattern, largest,
-  topNotes, detectRecurring, categoryAveragesToDay, monthInsights, budgetFor, periodProgress, regularMatcher
+  topNotes, detectRecurring, categoryAveragesToDay, monthInsights, yearInsights,
+  priorYearComparableRange, budgetFor, periodProgress, regularMatcher
 } from "../analytics.js";
 import { donut, paceLine, monthBars, columnBars, meter } from "../charts.js";
 import { monthKey, monthRange, yearRange, shiftMonth, todayISO, escapeHtml, daysBetween } from "../util.js";
@@ -31,7 +32,7 @@ export function renderInsights(main) {
   const months = mode === "month" ? 1 : 12;
   const scoped = inRange(all, range);
   const t = totals(scoped, cur);
-  const prevRange = mode === "month" ? monthRange(shiftMonth(period, -1)) : yearRange(String(Number(period) - 1));
+  const prevRange = mode === "month" ? monthRange(shiftMonth(period, -1)) : priorYearComparableRange(period, today);
   const prevTotals = totals(inRange(all, prevRange), cur);
   const progress = periodProgress(range, today);
   const isCurrent = progress > 0 && progress < 1;
@@ -46,14 +47,16 @@ export function renderInsights(main) {
 
   const insights = mode === "month"
     ? monthInsights({ txns: all, categories: store.categories, currenciesByCode: store.currenciesByCode, prefs: store.prefs, cur, key: period, todayISO: today })
-    : yearInsights(all, cur, period, cats);
+    : yearInsights({ txns: all, categories: store.categories, cur, year: period, todayISO: today });
 
   const segments = spentByCat.map((r) => {
     const c = cats.get(r.categoryId) || UNCATEGORISED;
     return { value: r.total, color: c.color, label: `${c.name}: ${fmt(r.total)}` };
   });
 
-  const spentDelta = prevTotals.spent && !isCurrent ? (t.spent - prevTotals.spent) / prevTotals.spent : null;
+  const comparableSpent = mode === "year" && isCurrent ? totals(inRange(all, { start: range.start, end: today }), cur).spent : t.spent;
+  const spentDelta = prevTotals.spent && (mode === "year" || !isCurrent) ? (comparableSpent - prevTotals.spent) / prevTotals.spent : null;
+  const deltaLabel = mode === "month" ? "last month" : isCurrent ? `same point in ${Number(period) - 1}` : "last year";
   const endKey = mode === "month" ? period : (period === today.slice(0, 4) ? nowKey : `${period}-12`);
   const series = monthlySeries(all, cur, endKey, 12).map((r) => ({ ...r, label: monthLabel(r.month, { short: true }).slice(0, 3) }));
 
@@ -112,7 +115,7 @@ export function renderInsights(main) {
 
     <section class="summary" aria-label="Summary">
       <div><span class="summary-label">Spent</span><strong class="amt-expense">${escapeHtml(fmt(t.spent))}</strong>
-        ${spentDelta !== null ? `<small class="${spentDelta > 0 ? "up" : "down"}">${spentDelta > 0 ? "▲" : "▼"} ${Math.abs(Math.round(spentDelta * 100))}% vs ${mode === "month" ? "last month" : "last year"}</small>` : overall ? `<small>${escapeHtml(fmt(overall))} budget</small>` : ""}</div>
+        ${spentDelta !== null ? `<small class="${spentDelta > 0 ? "up" : "down"}">${spentDelta > 0 ? "▲" : "▼"} ${Math.abs(Math.round(spentDelta * 100))}% vs ${escapeHtml(deltaLabel)}</small>` : overall ? `<small>${escapeHtml(fmt(overall))} budget</small>` : ""}</div>
       <div><span class="summary-label">Income</span><strong class="amt-income">${escapeHtml(fmt(t.income))}</strong></div>
       <div><span class="summary-label">${t.net >= 0 ? "Kept" : "Overspent"}</span><strong>${escapeHtml(fmt(Math.abs(t.net)))}</strong></div>
       <div><span class="summary-label">Savings rate</span><strong>${t.savingsRate === null ? "–" : `${Math.round(t.savingsRate * 100)}%`}</strong></div>
@@ -224,30 +227,4 @@ export function renderInsights(main) {
     period = mode === "month" ? shiftMonth(period, step) : String(Number(period) + step);
     renderInsights(main);
   }));
-}
-
-function yearInsights(all, cur, year, cats) {
-  const out = [];
-  const keys = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, "0")}`);
-  const rows = monthlySeries(all, cur, `${year}-12`, 12).filter((r) => keys.includes(r.month) && (r.spent || r.income));
-  if (rows.length >= 2) {
-    const max = rows.reduce((a, b) => (b.spent > a.spent ? b : a));
-    const min = rows.reduce((a, b) => (b.spent < a.spent ? b : a));
-    out.push({ tone: "info", title: `Highest spending: ${monthLabel(max.month)}`, detail: `${money(max.spent)}, against a low of ${money(min.spent)} in ${monthLabel(min.month).split(" ")[0]}.` });
-  }
-  const yearT = totals(inRange(all, yearRange(year)), cur);
-  const lastT = totals(inRange(all, yearRange(String(Number(year) - 1))), cur);
-  if (lastT.spent) {
-    const d = (yearT.spent - lastT.spent) / lastT.spent;
-    out.push({ tone: d > 0.1 ? "warn" : "good", title: `Spending ${d >= 0 ? "up" : "down"} ${Math.abs(Math.round(d * 100))}% on ${Number(year) - 1}`, detail: `${money(yearT.spent)} this year, ${money(lastT.spent)} last year.` });
-  }
-  const byCat = byCategory(inRange(all, yearRange(year)), cur);
-  if (byCat[0] && yearT.spent) {
-    const c = cats.get(byCat[0].categoryId) || UNCATEGORISED;
-    out.push({ tone: "info", categoryId: byCat[0].categoryId, title: `${c.name} was your biggest category`, detail: `${money(byCat[0].total)}, ${Math.round((byCat[0].total / yearT.spent) * 100)}% of all spending.` });
-  }
-  if (yearT.savingsRate !== null) {
-    out.push({ tone: yearT.savingsRate >= 0.2 ? "good" : yearT.savingsRate < 0 ? "warn" : "info", title: `Savings rate for the year: ${Math.round(yearT.savingsRate * 100)}%`, detail: `${money(yearT.net)} kept from ${money(yearT.income)} of income.` });
-  }
-  return out;
 }

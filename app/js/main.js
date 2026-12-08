@@ -10,7 +10,7 @@ import { renderInsights, setInsightsPeriod } from "./ui/insights.js";
 import { renderSettings } from "./ui/settings.js";
 import { isLocked, showLock, watchForRelock } from "./ui/lock.js";
 import { relativeTime } from "./ui/view.js";
-import { todayISO } from "./util.js";
+import { todayISO, parseAddParams } from "./util.js";
 
 const NAV = [
   { id: "home", label: "Home", icon: "home" },
@@ -57,10 +57,16 @@ function render() {
 function onRoute({ initial = false } = {}) {
   const next = parseHash();
   if (next.page === "add") {
+    const preset = parseAddParams(next.params, {
+      categories: store.categories,
+      accounts: store.accounts,
+      currenciesByCode: store.currenciesByCode,
+      today: todayISO()
+    });
     history.replaceState(null, "", "#/home");
     route = { page: "home", sub: "", params: new URLSearchParams() };
     render();
-    openEntry();
+    openEntry({ preset });
     return;
   }
   const changedPage = next.page !== route.page || next.sub !== route.sub;
@@ -117,13 +123,26 @@ function wireGlobal() {
 
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator) || location.protocol === "file:") return;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  });
+  const promptUpdate = (worker) => {
+    if (!worker || !navigator.serviceWorker.controller) return;
+    toast("A new version is ready", {
+      action: "Reload",
+      onAction: () => worker.postMessage("skip-waiting"),
+      timeout: 8000
+    });
+  };
   navigator.serviceWorker.register("sw.js").then((reg) => {
+    if (reg.waiting) promptUpdate(reg.waiting);
     reg.addEventListener("updatefound", () => {
       const worker = reg.installing;
       worker?.addEventListener("statechange", () => {
-        if (worker.state === "installed" && navigator.serviceWorker.controller) {
-          toast("A new version is ready", { action: "Reload", onAction: () => { worker.postMessage("skip-waiting"); location.reload(); }, timeout: 8000 });
-        }
+        if (worker.state === "installed") promptUpdate(worker);
       });
     });
   }).catch(() => {});

@@ -7,6 +7,7 @@
 // generating the same occurrence produce the same record, so sync stays clean.
 
 import { pad2, parseISODate, toISODate, daysInMonth } from "./util.js";
+import { rateSnapshot } from "./money.js";
 
 export const FREQUENCIES = {
   weekly: "Every week",
@@ -69,11 +70,18 @@ export function occurrenceId(ruleId, date) {
 /**
  * Builds the transactions that should exist for active rules but don't yet.
  * `existingIds` must include tombstoned ids.
+ *
+ * Timestamps are anchored to the rule's `createdAt` (never wall-clock `now`)
+ * so that an untouched auto-generated occurrence on a second device can never
+ * overwrite an earlier manual edit or deletion during last-write-wins sync.
  */
-export function dueTransactions(rules, existingIds, todayISO, now = Date.now()) {
+export function dueTransactions(rules, existingIds, todayISO, currenciesByCode = null) {
   const created = [];
   for (const rule of rules) {
     if (rule.deleted || rule.paused) continue;
+    const baseTs = Number(rule.createdAt) || 1;
+    const liveCur = currenciesByCode?.get?.(rule.currency);
+    const rates = liveCur ? rateSnapshot(liveCur) : { rateUSD: rule.rateUSD, rateINR: rule.rateINR };
     for (const date of occurrencesUntil(rule, todayISO)) {
       const id = occurrenceId(rule.id, date);
       if (existingIds.has(id)) continue;
@@ -83,16 +91,16 @@ export function dueTransactions(rules, existingIds, todayISO, now = Date.now()) 
         date,
         amount: rule.amount,
         currency: rule.currency,
-        rateUSD: rule.rateUSD,
-        rateINR: rule.rateINR,
+        rateUSD: rates.rateUSD,
+        rateINR: rates.rateINR,
         categoryId: rule.categoryId || null,
         accountId: rule.accountId || null,
         toAccountId: rule.toAccountId || null,
         note: rule.note || "",
         recurringId: rule.id,
         flag: "none",
-        createdAt: now,
-        updatedAt: now
+        createdAt: baseTs,
+        updatedAt: baseTs
       });
     }
   }

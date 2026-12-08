@@ -173,6 +173,32 @@ for (const d of "2468") await a.page.click(`[data-key="${d}"]`);
 await a.page.waitForSelector("#lock", { state: "hidden" });
 step("app lock rejects a wrong passcode and accepts the right one");
 
+// Quick-add from a link (#/add?...) prefills the entry sheet.
+await a.page.evaluate(() => { location.hash = "#/add?amount=120%2B30&cat=food&note=Filter%20coffee"; });
+await a.page.waitForSelector("#sheet[open]");
+assert.equal(await a.page.inputValue("#sheet [name=amount]"), "120+30");
+assert.equal(await a.page.inputValue("#sheet [name=note]"), "Filter coffee");
+assert.equal(await a.page.getAttribute("#sheet [data-cat=cat-food]", "aria-pressed"), "true");
+await a.page.click(".sheet-foot [type=submit]");
+await a.page.waitForTimeout(300);
+const coffee = await a.page.evaluate(async () => (await import("./js/store.js")).store.transactions.find((t) => t.note === "Filter coffee"));
+assert.equal(coffee?.amount, 150);
+step("#/add?... quick-add link prefills and saves transaction");
+
+// Merge-before-save guardrail prompts when saving again without merging first.
+await a.page.evaluate(() => { navigator.canShare = undefined; location.hash = "#/settings/sync"; });
+await a.page.waitForSelector("[data-save]");
+// Save once after earlier merge (allowed immediately), then try saving again without merging.
+const [dlGuard1] = await Promise.all([a.page.waitForEvent("download"), a.page.click("[data-save]")]);
+await dlGuard1.path();
+await a.page.waitForTimeout(200);
+await a.page.click("[data-save]");
+await a.page.waitForSelector("#sheet[open] .confirm");
+assert.match(await a.page.textContent("#sheet #sheet-title"), /Save without merging first/);
+await a.page.click("#sheet [data-no]");
+await a.page.waitForTimeout(250);
+step("merge-before-save guardrail warns before overwriting without a merge");
+
 await browser.close();
 if (errors.length) { console.error("Console errors:\n" + errors.join("\n")); process.exit(1); }
 console.log("All end-to-end checks passed.");
